@@ -21,10 +21,12 @@
 //                      USE_SWING_UP 0: the motor stays at zero torque until YOU bring the pendulum by hand
 //                      close to the top (pendulum.updateMode() == BALANCE), as in Lab 2, Part 1.
 //
-// LQR: on the model linearized at the chosen equilibrium, state x = [e, omega], e = theta - theta_eq:
-//                       x[k+1] = Ad*x[k] + Bd*tau[k]          (zero-order hold, Ts = control period)
-//                       cost   = sum( Q_ANGLE*e^2 + Q_SPEED*omega^2 + R*tau^2 )
-//                       tau    = -(K[0]*e + K[1]*omega)
+// LQR: on the model linearized at the chosen equilibrium, state x = [theta, omega] and reference
+//                 x_r = [theta_eq, 0], u_r = 0. The deviation state and input are
+//                       dx = [dtheta, omega],  dtheta = wrap(theta - theta_eq),  du = tau - u_r = tau
+//                       dx[k+1] = Ad*dx[k] + Bd*du[k]       (zero-order hold, Ts = control period)
+//                       cost    = sum( Q_ANGLE*dtheta^2 + Q_SPEED*omega^2 + R*du^2 )
+//                       du      = -(K[0]*dtheta + K[1]*omega),  tau = u_r + du = du
 //                 K comes from the discrete algebraic Riccati equation (DARE):
 //                       S = R + B'PB
 //                       P <- Q + A'PA - (A'PB)(A'PB)'/S          (iterate until P stops changing)
@@ -87,7 +89,7 @@
 #define SWING_KICK_SPEED 0.3f    // below this |omega| (rad/s) the last direction is kept
 
 // LQR cost:  R = LQR_R_SCALE / max_torque^2   (a torque of max_torque costs as much as LQR_R_SCALE)
-#define LQR_Q_ANGLE 10.0f // weight of phi^2          (1/rad^2 order)
+#define LQR_Q_ANGLE 10.0f // weight of dtheta^2       (1/rad^2 order)
 #define LQR_Q_SPEED 0.1f  // weight of omega^2
 #define LQR_R_SCALE 1.0f  // larger = gentler torque
 
@@ -152,7 +154,7 @@ struct SwingUp
 //   2. pendulum: the pendulum, a Pendulum_lar object (model, measured state, timing, log, swing-up/balance switch).
 //   3. swing: the energy swing-up helper, a SwingUp object (the struct above).
 //   4. max_torque: a float, the largest torque the motor can apply (N*m). It is set in setup(); start it at 0.
-//   5. K: an array of 2 floats, the LQR gain used by tau = -(K[0]*e + K[1]*omega); start it at {0, 0}.
+//   5. K: an array of 2 floats, the LQR gain used by du = -(K[0]*dtheta + K[1]*omega), tau = du; start it at {0, 0}.
 //   6. equilibrium: an int, the equilibrium in use, 1 hanging or 2 upright; start it at EQUILIBRIUM
 //      (the keys '1' and '2' change it at runtime).
 //   7. lqr_iterations: an int, the number of iterations of your Riccati solver (0 = it did not converge); start
@@ -164,11 +166,11 @@ void updateLqr(void)
 {
     float r_torque = LQR_R_SCALE / (max_torque * max_torque);
 
-    // TODO (Task 3.2b): the discrete model x[k+1] = Ad*x[k] + Bd*tau[k] of the selected equilibrium, with the torque
-    // held over each control period (zero-order hold, Ts = CONTROL_PERIOD_S). Fill Ad and Bd with the library
-    // (your Lab 3 TODOs of PendulumModel.cpp):
-    //   - upright (equilibrium == 2): pendulum.discretizeUpright(Ts, Ad, Bd); the state is [phi, omega], phi = theta - pi
-    //   - hanging (equilibrium == 1): pendulum.discretizeAt(0.0f, Ts, Ad, Bd); the state is [theta, omega]
+    // TODO (Task 3.2b): the discrete deviation model dx[k+1] = Ad*dx[k] + Bd*du[k] of the selected equilibrium,
+    // with the torque held over each control period (zero-order hold, Ts = CONTROL_PERIOD_S). Fill Ad and Bd with
+    // the library (your Lab 3 TODOs of PendulumModel.cpp):
+    //   - upright (equilibrium == 2): pendulum.discretizeUpright(Ts, Ad, Bd); dx = [dtheta, omega], dtheta = wrap(theta - pi)
+    //   - hanging (equilibrium == 1): pendulum.discretizeAt(0.0f, Ts, Ad, Bd); dx = [dtheta, omega], dtheta = wrap(theta - 0)
     // Check in the print below: Ad[1][0] is positive at the top and negative at the bottom.
     float Ad[2][2] = {{0.0f, 0.0f}, {0.0f, 0.0f}}; // <- fill (the prints below use Ad and Bd)
     float Bd[2] = {0.0f, 0.0f};
@@ -205,7 +207,7 @@ void updateLqr(void)
     Serial.print(lqr_iterations);
     Serial.println(F(" iterations)"));
 
-    // TODO (Task 3.2b): check the closed loop x[k+1] = (Ad - Bd*K) x[k]. It is stable when both eigenvalues of the
+    // TODO (Task 3.2b): check the closed loop dx[k+1] = (Ad - Bd*K) dx[k]. It is stable when both eigenvalues of the
     // 2x2 matrix M = Ad - Bd*K are inside the unit circle (|eigenvalue| < 1).
     //   1. M[i][j] = Ad[i][j] - Bd[i] * K[j]   (four numbers M00, M01, M10, M11)
     //   2. The eigenvalues solve  lambda^2 - tr*lambda + det = 0,  with tr = M00 + M11, det = M00*M11 - M01*M10.
@@ -322,12 +324,12 @@ void loop()
     // TODO (Task 3.2d), continued:
     //   3. If a run has just started (pendulum.started()): swing.reset() and pendulum.resetMode(Pendulum_lar::SWING_UP).
     //   4. If there is no new sample (!control_tick), return: nothing to compute until the next control period.
-    //   5. The angle error e to the equilibrium, wrapped to [-pi, pi) with pendulum_wrap_angle():
-    //      - hanging (equilibrium == 1): e = theta - 0;
+    //   5. The deviation dtheta to the equilibrium, wrapped to [-pi, pi) with pendulum_wrap_angle():
+    //      - hanging (equilibrium == 1): dtheta = wrap(theta - 0);
     //      - upright (equilibrium == 2): first call pendulum.updateMode(). While it returns Pendulum_lar::SWING_UP the
     //        pendulum is far from the top: apply the swing-up torque swing.torque(pendulum.theta, pendulum.omega) if
     //        use_swing_up is true, otherwise 0 (you lift the pendulum by hand), log with pendulum.log(0) and return.
-    //        Otherwise (BALANCE) e = theta - pi (PENDULUM_LAR_PI).
-    //   6. The LQR law tau = -(K[0]*e + K[1]*omega), limited to +/- max_torque with pendulum_clamp(); apply it with
-    //      pendulum.applyTorque() and log the sample with pendulum.log(1) (mode 1 = balance).
+    //        Otherwise (BALANCE) dtheta = wrap(theta - pi) (PENDULUM_LAR_PI).
+    //   6. The LQR law du = -(K[0]*dtheta + K[1]*omega), u_r = 0 so tau = du; limit tau to +/- max_torque with
+    //      pendulum_clamp(); apply it with pendulum.applyTorque() and log with pendulum.log(1) (mode 1 = balance).
 }

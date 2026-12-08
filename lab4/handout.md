@@ -45,30 +45,40 @@ LQR solves this recursion in closed form for a quadratic value function and an u
 
 ### 1.2 The linear model and the constrained MPC problem
 
-As in Lab 3, $\theta=0$ is hanging, $\theta=\pi$ is upright, and the torque $\tau$ increases $\theta$. Use the state and the exact zero-order-hold model of Lab 3,
+As in Lab 3, $\theta=0$ is hanging, $\theta=\pi$ is upright, and the torque $\tau$ increases $\theta$. Use the state $x=[\theta,\omega]^T$ and the reference point for the equilibrium,
 
 $$
-\mathbf x=\begin{bmatrix}e\\\omega\end{bmatrix},\quad e=\operatorname{wrap}(\theta-\theta_{eq}),\qquad
-\mathbf x_{k+1}=A\mathbf x_k+B u_k,\quad u=\tau,\quad A=e^{A_cT_s},\quad B=\Big(\int_0^{T_s}e^{A_cs}ds\Big)B_c .
+\mathbf x_r=\begin{bmatrix}\theta_{eq}\\0\end{bmatrix},\qquad u_r=0,
+\qquad
+\Delta\mathbf x=\begin{bmatrix}\Delta\theta\\\omega\end{bmatrix},\quad \Delta\theta=\operatorname{wrap}(\theta-\theta_{eq}),\quad \Delta u=u-u_r=u,\quad u=\tau .
 $$
 
-MPC chooses $H$ state knots and $H-1$ controls from the measured state $\mathbf x_1=\mathbf x_{\mathrm{meas}}$:
+The exact zero-order-hold model of Lab 3 is the deviation model
+
+$$
+\Delta\mathbf x_{k+1}=A\,\Delta\mathbf x_k+B\,\Delta u_k,\qquad
+A=e^{A_cT_s},\qquad B=\Big(\int_0^{T_s}e^{A_cs}ds\Big)B_c .
+$$
+
+The wrap is applied to the **difference** $\Delta\theta$; $\theta$ itself is continuous and may grow over multiple turns.
+
+MPC chooses $H$ state knots and $H-1$ controls from the measured deviation $\Delta\mathbf x_1=\Delta\mathbf x_{\mathrm{meas}}$:
 
 $$
 \boxed{\;
-\min_{\mathbf x_{1:H},\,u_{1:H-1}}\;
-\mathcal J=\sum_{k=1}^{H-1}\Big(\tfrac12\mathbf x_k^TQ\,\mathbf x_k+\tfrac12u_k^TR\,u_k\Big)
-+\tfrac12\mathbf x_H^TP_H\mathbf x_H
+\min_{\Delta\mathbf x_{1:H},\,\Delta u_{1:H-1}}\;
+\mathcal J=\sum_{k=1}^{H-1}\Big(\tfrac12\Delta\mathbf x_k^TQ\,\Delta\mathbf x_k+\tfrac12\Delta u_k^TR\,\Delta u_k\Big)
++\tfrac12\Delta\mathbf x_H^TP_H\Delta\mathbf x_H
 }
 $$
 
 $$
-\text{s.t.}\quad \mathbf x_1=\mathbf x_{\mathrm{meas}},\qquad
-\mathbf x_{k+1}=A\mathbf x_k+B u_k,\qquad
-u_k\in\mathcal U,\quad \mathbf x_k\in\mathcal X
+\text{s.t.}\quad \Delta\mathbf x_1=\Delta\mathbf x_{\mathrm{meas}},\qquad
+\Delta\mathbf x_{k+1}=A\Delta\mathbf x_k+B\Delta u_k,\qquad
+\Delta u_k\in\mathcal U,\quad \Delta\mathbf x_k\in\mathcal X
 $$
 
-We can write this as a QP. The pendulum sketch uses $\mathcal U=[-u_{\max},u_{\max}]$ and no state bounds ($\mathcal X=\mathbb R^2$). The stage weights are those of the Lab 3 LQR (there `LQR_Q_ANGLE`, `LQR_Q_SPEED`, `LQR_R_SCALE`),
+We can write this as a QP. The pendulum sketch uses $\mathcal U=[-u_{\max},u_{\max}]$ for the deviation input and no state bounds ($\mathcal X=\mathbb R^2$). The stage weights are those of the Lab 3 LQR (there `LQR_Q_ANGLE`, `LQR_Q_SPEED`, `LQR_R_SCALE`),
 
 $$
 Q=\begin{bmatrix}\texttt{Q\_ANGLE}&0\\0&\texttt{Q\_SPEED}\end{bmatrix},
@@ -85,35 +95,35 @@ and $u_{\max}=\texttt{MPC\_TORQUE\_FRACTION}\cdot\tau_{\max}$. The factor $\tfra
 
 ### 1.3 Terminal cost: the unseen future
 
-The explicit prediction covers only $H-1$ steps; $V_H(\mathbf x_H)=\tfrac12\mathbf x_H^TP_H\mathbf x_H$ stands for the optimal cost of the remaining, unmodelled tail. For unconstrained LQR the exact value is $V_\infty(\mathbf x)=\tfrac12\mathbf x^TP_\infty\mathbf x$, with $P_\infty$ the fixed point of the Riccati recursion from Lab 3:
+The explicit prediction covers only $H-1$ steps; $V_H(\Delta\mathbf x_H)=\tfrac12\Delta\mathbf x_H^TP_H\Delta\mathbf x_H$ stands for the optimal cost of the remaining, unmodelled tail. For unconstrained LQR the exact value is $V_\infty(\Delta\mathbf x)=\tfrac12\Delta\mathbf x^TP_\infty\Delta\mathbf x$, with $P_\infty$ the fixed point of the Riccati recursion from Lab 3:
 
 $$
 P=Q+A^TP(A-BK),\qquad K=(R+B^TPB)^{-1}B^TPA .
 $$
 
-Using $P_H=P_\infty$ has a striking consequence: at any knot, the optimal action is $\pi_k(\mathbf x)=-K\mathbf x$ regardless of the remaining horizon, so the **first MPC input is the LQR input** when no constraint is active. A short horizon is then exact, not merely approximate. If instead you put $P_H=Q$, the tail is truncated incorrectly and the horizon matters: a short horizon barely brakes, a long one approaches LQR.
+Using $P_H=P_\infty$ has a striking consequence: at any knot, the optimal action is $\pi_k(\Delta\mathbf x)=-K\Delta\mathbf x$ regardless of the remaining horizon, so the **first MPC deviation input is the LQR deviation input** when no constraint is active. The applied torque is $u=u_r+\Delta u=\Delta u$. A short horizon is then exact, not merely approximate. If instead you put $P_H=Q$, the tail is truncated incorrectly and the horizon matters: a short horizon barely brakes, a long one approaches LQR.
 
 ![Exact terminal cost removes the horizon dependence; truncating the tail with P_H = Q makes the horizon matter.](images/mpc_terminal_cost.png)\
-**Top: first input at $e=0.1$ rad, $\omega=0$ for horizons $N=1,\dots,10$. With $P_H=P$ from DARE it is $-13.38$ mN·m for every $N$ (the LQR value); with $P_H=Q$ it moves from $-0.21$ to $-8.14$ mN·m. Bottom: the corresponding linear-model rollouts ($N=1,3,6$).**
+**Top: first input at $\Delta\theta=0.1$ rad, $\omega=0$ for horizons $N=1,\dots,10$. With $P_H=P$ from DARE it is $-13.38$ mN·m for every $N$ (the LQR value); with $P_H=Q$ it moves from $-0.21$ to $-8.14$ mN·m. Bottom: the corresponding linear-model rollouts ($N=1,3,6$).**
 
 ![At every horizon the simulation's MPC (terminal P) returns the same closed-loop response far from the limits; the torque box alone does not change that.](images/mpc_horizon_sweep.png)\
-**Upright recovery from $e_0=0.1$ rad with $u_{\max}=0.3\tau_{\max}$, horizons $N=1,3,6,10$: the responses almost overlap. What *does* change with $N$ is the time spent solving the QP (Section 1.6).**
+**Upright recovery from $\Delta\theta_0=0.1$ rad with $u_{\max}=0.3\tau_{\max}$, horizons $N=1,3,6,10$: the responses almost overlap. What *does* change with $N$ is the time spent solving the QP (Section 1.6).**
 
-Tracking a constant reference needs an equilibrium pair. A reference must satisfy $\mathbf x_r=A\mathbf x_r+B\mathbf u_r$ and that the cost must be written on $\mathbf x-\mathbf x_r$ and $u-u_r$, otherwise a holding force is missing. For the pendulum both equilibria have $\mathbf u_r=0$ (no torque is needed to hold the top in the model), which is why the sketch can use $Q$ and $R$ without offsets.
+Tracking a constant reference needs an equilibrium pair. A reference must satisfy $\mathbf x_r=A\mathbf x_r+B u_r$ and the cost must be written on $\Delta\mathbf x=\mathbf x-\mathbf x_r$ and $\Delta u=u-u_r$; the MPC problem above does exactly that. For the pendulum both equilibria have $u_r=0$ (no torque is needed to hold them in the model), which is why the sketch can use $Q$ and $R$ without offsets.
 
 ### 1.4 Condensed quadratic program
 
-We optimize only the input sequence $U=[u_1,\dots,u_N]^T$, where $N=H-1$ is the horizon of the sketch (`MPC_HORIZON`). The prediction starts from the measured state $\mathbf x_0$. The sketch stores the one-based input $u_i$ in the zero-based array `u[i-1]`. The predicted states follow from the model, with $\mathbf m_i=A^iB$,
+We optimize only the deviation-input sequence $U=[\Delta u_1,\dots,\Delta u_N]^T$, where $N=H-1$ is the horizon of the sketch (`MPC_HORIZON`). The prediction starts from the measured deviation $\Delta\mathbf x_0$. The sketch stores the one-based input $\Delta u_i$ in the zero-based array `u[i-1]`. The predicted deviations follow from the model, with $\mathbf m_i=A^iB$,
 
 $$
-\mathbf x_k=A^k\mathbf x_0+\sum_{i=1}^{k}\mathbf m_{k-i}u_i,\qquad k=1,\dots,N .
+\Delta\mathbf x_k=A^k\Delta\mathbf x_0+\sum_{i=1}^{k}\mathbf m_{k-i}\Delta u_i,\qquad k=1,\dots,N .
 $$
 
 Substituting into the cost eliminates the states. With $Q_k=Q$ for $k<N$ and $Q_N=P_H$, twice the cost $\mathcal J$ is, apart from a constant that does not depend on $U$, the quadratic program
 
 $$
 \boxed{\;\min_U\;U^THU+2\,\mathbf g^TU,\qquad
-\mathbf g=F\mathbf x_0,\qquad -u_{\max}\le u_i\le u_{\max},\quad i=1,\dots,N\;}
+\mathbf g=F\Delta\mathbf x_0,\qquad -u_{\max}\le\Delta u_i\le u_{\max},\quad i=1,\dots,N\;}
 $$
 
 $$
@@ -126,22 +136,22 @@ This is exactly the QP formulation: $\min_z\tfrac12z^T\mathcal Hz+\mathbf q^Tz$ 
 
 ### 1.5 Warm start and projected Gauss–Seidel
 
-To solve the condensed box-constrained quadratic program without the memory or computational overhead of matrix factorizations, the controller uses **projected Gauss–Seidel (PGS)**—also known as projected coordinate descent. Rather than solving for the entire control sequence simultaneously, PGS iterates sequentially over each horizon step $i = 1, \dots, N$, minimizing the objective along one control input at a time while holding the others fixed and immediately clamping the result to the actuator torque limits. Because each updated $u_i$ is used right away in the subsequent steps of the same pass, a single sweep rapidly propagates state-cost couplings across the prediction horizon.
+To solve the condensed box-constrained quadratic program without the memory or computational overhead of matrix factorizations, the controller uses **projected Gauss–Seidel (PGS)**—also known as projected coordinate descent. Rather than solving for the entire deviation-input sequence simultaneously, PGS iterates sequentially over each horizon step $i = 1, \dots, N$, minimizing the objective along one deviation input at a time while holding the others fixed and immediately clamping the result to the actuator torque limits. Because each updated $\Delta u_i$ is used right away in the subsequent steps of the same pass, a single sweep rapidly propagates state-cost couplings across the prediction horizon.
 
-At each control period the sketch shifts the previous plan by one step, $u_i\leftarrow u_{i+1}$ for $i=1,\dots,N-1$ (the last entry is held), computes $\mathbf g=F[e,\omega]^T$, and performs `MPC_SWEEPS` sweeps of coordinate updates (Task 4.2):
+At each control period the sketch shifts the previous plan by one step, $\Delta u_i\leftarrow\Delta u_{i+1}$ for $i=1,\dots,N-1$ (the last entry is held), computes $\mathbf g=F[\Delta\theta,\omega]^T$, and performs `MPC_SWEEPS` sweeps of coordinate updates (Task 4.2):
 
 $$
-r_i=g_i+\sum_{j=1}^{N} H_{ij}u_j,\qquad
-u_i\leftarrow\operatorname{clip}\!\left(u_i-\frac{r_i}{H_{ii}},-u_{\max},u_{\max}\right),\qquad i=1,\dots,N .
+r_i=g_i+\sum_{j=1}^{N} H_{ij}\Delta u_j,\qquad
+\Delta u_i\leftarrow\operatorname{clip}\!\left(\Delta u_i-\frac{r_i}{H_{ii}},-u_{\max},u_{\max}\right),\qquad i=1,\dots,N .
 $$
 
-Each update minimizes the quadratic exactly along one coordinate while respecting the box; $H_{ii}\ge R>0$ so the step is well defined. The warm start makes a few sweeps enough after the shift; without it a fresh solve needs many more. Only the first control input $u_1$ is applied. The sketch empties the plan (`reset()`) when a run starts, when the equilibrium changes and while the swing-up is in control, so the balance never warm-starts from a stale plan.
+Each update minimizes the quadratic exactly along one coordinate while respecting the box; $H_{ii}\ge R>0$ so the step is well defined. The warm start makes a few sweeps enough after the shift; without it a fresh solve needs many more. Only the first deviation input $\Delta u_1$ is applied; because $u_r=0$, this is also the torque $u_1$. The sketch empties the plan (`reset()`) when a run starts, when the equilibrium changes and while the swing-up is in control, so the balance never warm-starts from a stale plan.
 
 ![More sweeps remove the coordinate-descent error; the solve time grows roughly linearly with the sweep count (PC timing shown).](images/mpc_sweeps_solve_time.png)\
 **First input from a cold start and mean PC solve time, for the test state of `compareSolvers()` (upright). The four-sweep default is a compromise; 16–60 sweeps are essentially the converged QP solution.**
 
 ![Terminal P gives the same policy as clipped LQR; replacing it by Q changes the policy everywhere, not only at saturation.](images/mpc_policy_saturation.png)\
-**First input versus angle error at $\omega=0$. The blue MPC curve with the DARE terminal cost lies on top of the clipped-LQR curve (saturation at $e\approx\tau_{\max}/K_\varphi\approx10.5^\circ$; at $0.3\tau_{\max}$, $e\approx3.2^\circ$). The yellow curve uses $P_H=Q$ instead and is different for every $e$.**
+**First input versus angle deviation at $\omega=0$. The blue MPC curve with the DARE terminal cost lies on top of the clipped-LQR curve (saturation at $\Delta\theta\approx\tau_{\max}/K_\theta\approx10.5^\circ$; at $0.3\tau_{\max}$, $\Delta\theta\approx3.2^\circ$). The yellow curve uses $P_H=Q$ instead and is different for every $\Delta\theta$.**
 
 ### 1.6 Computation and memory
 
@@ -167,7 +177,7 @@ flowchart TB
     subgraph TOP[" "]
         direction LR
         A["Nonlinear pendulum<br/><br/>$$\quad J\\ddot\\theta=u-b\\dot\\theta-G\\sin\\theta$$"]
-        B["Discrete linear model<br/><br/>$$\quad x_{k+1}=A x_k+B u_k$$"]
+        B["Discrete deviation model<br/><br/>$$\quad \\Delta x_{k+1}=A \\Delta x_k+B \\Delta u_k$$"]
         C["Terminal cost<br/><br/>$$\quad P=\\mathrm{DARE}(A,B,Q,R)$$"]
 
         A -->|"Jacobian + ZOH (Lab 3)"| B
@@ -176,14 +186,14 @@ flowchart TB
 
     subgraph BOTTOM[" "]
         direction LR
-        D["Condensed QP at every sample<br/><br/>$$\quad \\min_U\\,U'HU+2g'U,\\; g=Fx_{meas}$$"]
-        E["Gauss-Seidel + torque box<br/><br/>$$\quad u_i\\leftarrow\\mathrm{clip}(u_i-r_i/H_{ii})$$"]
-        F["Motor torque<br/><br/>$$\quad \\tau_k=u_0^{*}$$"]
+        D["Condensed QP at every sample<br/><br/>$$\quad \\min_U\\,U'HU+2g'U,\\; g=F\\Delta x_{meas}$$"]
+        E["Gauss-Seidel + torque box<br/><br/>$$\quad \\Delta u_i\\leftarrow\\mathrm{clip}(\\Delta u_i-r_i/H_{ii})$$"]
+        F["Motor torque<br/><br/>$$\quad \\tau_k=u_r+\\Delta u_0^{*}=\\Delta u_0^{*}$$"]
 
         D --> E --> F
     end
 
-    TOP -->|"x_meas and P_H"| BOTTOM
+    TOP -->|"$\\Delta x_{meas}$ and $P_H$"| BOTTOM
     BOTTOM -->|"apply first input, measure, shift, repeat"| TOP
 ```
 
@@ -211,7 +221,7 @@ Open `sketches/pendulum_mpc_control/pendulum_mpc_control.ino`.
 | Task | Where | What it must do |
 |---|---|---|
 | 4.1 | `MyMpc::build()` | from `Ap` ($A^k$), `m` ($A^iB$), $Q$, the terminal cost $P$ and $R$, fill the symmetric condensed Hessian $H$ and the matrix $F$ of 1.4, empty the plan, return `true` |
-| 4.2 | `MyMpc::solve()` | shift the warm start, compute $\mathbf g=F[e,\omega]^T$, run `sweeps` projected Gauss–Seidel sweeps with the torque box of 1.5, return $u_1$ |
+| 4.2 | `MyMpc::solve()` | shift the warm start, compute $\mathbf g=F[\Delta\theta,\omega]^T$, run `sweeps` projected Gauss–Seidel sweeps with the torque box of 1.5, return $\Delta u_1$ (the torque, since $u_r=0$) |
 | 4.3 | no code | check your solver with the `compareSolvers()` print-out (60 sweeps and LQR) and measure the solve time for several horizon/sweep settings |
 
 **Settings.** `BALANCE_CONTROLLER` selects the balance law: 1 = your MPC, 2 = your MPC with 60 sweeps (the converged QP), 3 = the LQR baseline; the three use the same torque limit $u_{\max}$. `MPC_HORIZON` (default 6), `MPC_SWEEPS` (default 4), `MPC_TORQUE_FRACTION` (default 1.0) and `MPC_MAX_N = 8` are the MPC settings. `Q_ANGLE`, `Q_SPEED`, `R_SCALE` are the weights of 1.2. `CAPTURE_ANGLE` / `RELEASE_ANGLE` keep the Lab 2 hysteresis.
@@ -230,11 +240,11 @@ Open `sketches/pendulum_mpc_control/pendulum_mpc_control.ino`.
    3. the empty plan `u[0..N-1] = 0`, and `return true`.
 
    At power-up `compareSolvers()` prints the input of your MPC with 60 sweeps next to the LQR input. With the DARE terminal cost and the limit inactive, the converged MPC **is** the LQR (1.3): the two must agree. If they do not, check $H$ and $F$ (until Task 4.2 is done both MPC inputs print 0).
-2. **Task 4.2:** `MyMpc::solve()`:
+2. **Task 4.2:** `MyMpc::solve()` (the plan array `u[]` stores the deviation inputs $\Delta u_i$):
    1. shift `u[i] = u[i+1]` for $i=0,\dots,N-2$; keep the last value;
-   2. $g_i=F_{i0}e+F_{i1}\omega$;
+   2. $g_i=F_{i0}\Delta\theta+F_{i1}\omega$;
    3. repeat `sweeps` times: for each $i$ in order, $r_i=g_i+\sum_jH_{ij}u_j$, then `u[i] = pendulum_clamp(u[i] - r / H[i][i], -umax, umax)`;
-   4. return `u[0]`.
+   4. return `u[0]` (the torque, because $u_r=0$).
 3. **Task 4.3** (no code): with `MPC_TORQUE_FRACTION = 1.0`, select `2` and read the `compareSolvers()` lines for `MPC_SWEEPS` = 1, 2, 4, 8 and 16: argue for what the trend should be and confirm it.
 
 Start the runs with `USE_SWING_UP 0`, `EQUILIBRIUM 1` and `BALANCE_CONTROLLER 1`. At power-up the sketch prints $G$, $\tau_{\max}$, $u_{\max}$, the LQR $K$ and $P$ of the selected equilibrium and the `compareSolvers()` test; it prints them again after `1` / `2` (when no run is active). Do not continue if `build()` fails or if the 60-sweep input does not match the LQR.
@@ -260,9 +270,9 @@ Select `2` with `USE_SWING_UP 0` (or press `u` until the sketch prints *balance 
 Repeat with `BALANCE_CONTROLLER = 3` (the Lab 3 LQR, with the same torque limit) from a similar release, then with `Q_ANGLE = 100` (`BALANCE_CONTROLLER = 1`). Far from the torque limit the MPC and the LQR should agree (1.3); near the limit they differ at most by the solver and constraint effects of 1.2. Compare the speed of the return, the peak torque and the time at the torque limit with the figure below.
 
 ![Larger Q_ANGLE gives a faster return and more time at the torque limit.](images/mpc_q_angle_sweep.png)\
-**Upright MPC released 0.12 rad from the top with $u_{\max}=0.5\tau_{\max}$: `Q_ANGLE` = 1, 10, 100 (`Q_SPEED` = 0.1, `R_SCALE` = 1). The return time drops from about 0.55 s to 0.23 s as the angle error becomes more expensive.**
+**Upright MPC released 0.12 rad from the top with $u_{\max}=0.5\tau_{\max}$: `Q_ANGLE` = 1, 10, 100 (`Q_SPEED` = 0.1, `R_SCALE` = 1). The return time drops from about 0.55 s to 0.23 s as the angle deviation becomes more expensive.**
 
-***Optional:** save the logs as `mpc_upright.csv`, `mpc_lqr.csv` and `mpc_upright_q100.csv`, and record the RMS of $\varphi$ during the last 10 s.*
+***Optional:** save the logs as `mpc_upright.csv`, `mpc_lqr.csv` and `mpc_upright_q100.csv`, and record the RMS of the angle deviation $\Delta\theta$ during the last 10 s.*
 
 ### 3.4 Run C — torque limit, horizon and sweeps
 
@@ -292,7 +302,7 @@ At 3 V / 24.6 mN·m limits, do not remove the helper and expect the linear MPC t
 **Simulation only. Do not raise `MOTOR_VOLTAGE_LIMIT` above the instructor-approved value on the hardware.** This experiment changes only some simulator's limits; the sketch, the wiring and the hardware procedure stay as in Runs A–D.
 
 ![Linear MPC from rest at the bottom, no helper: default limit versus stronger simulated actuators.](images/mpc_swingup_strong_actuator.png)\
-**Top: angle error to the top; middle: motor torque; bottom: worst error in the last 3 s versus the torque limit. With 24.6 mN·m the MPC stops near the tilted equilibrium; from about 41 mN·m it reaches the top. The vertical lines mark the observed threshold (41 mN·m) and $G=53$ mN·m (example simulation, $N=6$, 4 sweeps).**
+**Top: angle deviation to the top; middle: motor torque; bottom: worst deviation in the last 3 s versus the torque limit. With 24.6 mN·m the MPC stops near the tilted equilibrium; from about 41 mN·m it reaches the top. The vertical lines mark the observed threshold (41 mN·m) and $G=53$ mN·m (example simulation, $N=6$, 4 sweeps).**
 
 ![Linear MPC only, from the bottom, with a 45 mN·m simulated actuator.](images/mpc_swingup_strong_actuator.gif) ![The same, 0.5× slow motion.](images/mpc_swingup_strong_actuator_slow.gif)\
 **Same linear MPC, no helper, 45 mN·m ($0.85\,G$) simulated actuator: it swings up from rest and balances (left: real time; right: 0.5× slow motion). This is not a hardware procedure.**
@@ -302,8 +312,8 @@ The point is not that the controller has become global: it is still the same loc
 ## 4. Interpretation questions
 
 1. Why is a value function a feedback policy while a stored input sequence is not?
-2. Write the MPC problem with $H$ knots and $H-1$ controls. What changes if you add $\mathbf x_k\in\mathcal X$?
-3. Why is the first input of the sketch's MPC equal to $-K\mathbf x_1$ when the torque constraint is inactive? What happens if you replace $P_H$ by $Q$?
+2. Write the MPC problem with $H$ knots and $H-1$ controls. What changes if you add $\Delta\mathbf x_k\in\mathcal X$?
+3. Why is the first deviation input of the sketch's MPC equal to $-K\Delta\mathbf x_1$ when the torque constraint is inactive? What happens if you replace $P_H$ by $Q$?
 4. Why do the clipped LQR and the constrained MPC almost coincide for this pendulum? Name two ingredients that would make them differ.
 5. What is a warm start, and why does it let a few Gauss–Seidel sweeps suffice after each 10 ms sample?
 6. If a constant reference were not an equilibrium pair $(\mathbf x_r,\mathbf u_r)$, what term would be missing from the cost?

@@ -37,13 +37,27 @@ Your sketch commands the torque $\tau$ in N·m. `FOC_lar` converts it to a volta
 
 ### 1.2 Linear model and discretization
 
-Near an equilibrium $\theta_{eq}$ (0 or $\pi$) use the state
+Use the state and control
 
 $$
-\mathbf x=\begin{bmatrix}e\\\omega\end{bmatrix},\qquad e=\operatorname{wrap}(\theta-\theta_{eq})\in[-\pi,\pi),
+\mathbf x=\begin{bmatrix}\theta\\\omega\end{bmatrix},\qquad u=\tau .
 $$
 
-and the control $u=\tau$. Linearizing $G\sin\theta$ ($\sin(\theta_{eq}+e)\approx\cos(\theta_{eq})\,e$) gives the continuous-time model $\dot{\mathbf x}=A_c\mathbf x+B_cu$:
+Near an equilibrium $\theta_{eq}\in\{0,\pi\}$ the reference (equilibrium) point is
+
+$$
+\mathbf x_r=\begin{bmatrix}\theta_{eq}\\0\end{bmatrix},\qquad u_r=0,
+$$
+
+because no torque is needed to hold the pendulum at either equilibrium. Define the deviation variables
+
+$$
+\Delta\mathbf x=\begin{bmatrix}\Delta\theta\\\omega\end{bmatrix},\qquad \Delta\theta=\operatorname{wrap}(\theta-\theta_{eq})\in[-\pi,\pi),\qquad \Delta u=u-u_r=u .
+$$
+
+The wrap is applied to the **difference** $\Delta\theta$ (not to $\theta$ itself: $\theta$ is continuous and may grow over multiple turns).
+
+Linearizing $G\sin\theta$ about $\theta_{eq}$ ($\sin(\theta_{eq}+\Delta\theta)\approx\cos(\theta_{eq})\,\Delta\theta$) gives the continuous-time deviation model $\dot{\Delta\mathbf x}=A_c\Delta\mathbf x+B_c\Delta u$:
 
 $$
 A_c=\begin{bmatrix}0&1\\-\dfrac{G}{J}\cos\theta_{eq}&-\dfrac{b}{J}\end{bmatrix},
@@ -53,10 +67,10 @@ B_c=\begin{bmatrix}0\\\dfrac1J\end{bmatrix},
 \text{hanging: }A_c[1][0]=-\frac GJ,\quad\text{upright: }A_c[1][0]=+\frac GJ .
 $$
 
-The controller runs every $T_s=$ `CONTROL_PERIOD_S` (10 ms) and holds the torque constant between two samples (zero-order hold). Over one period the exact solution of the linear model gives the discrete model:
+The controller runs every $T_s=$ `CONTROL_PERIOD_S` (10 ms) and holds the torque constant between two samples (zero-order hold). Over one period the exact solution of the linear model gives the discrete deviation model:
 
 $$
-\boxed{\;\mathbf x_{k+1}=A\,\mathbf x_k+B\,u_k\;},
+\boxed{\;\Delta\mathbf x_{k+1}=A\,\Delta\mathbf x_k+B\,\Delta u_k\;},
 \qquad
 A=e^{A_cT_s}=\sum_{n\ge0}\frac{(A_cT_s)^n}{n!},
 \qquad
@@ -67,18 +81,18 @@ The library computes both series (`PendulumModel::discretizeAt()`, `discretizeUp
 
 ### 1.3 The LQR problem
 
-We write the discrete LQR problem over a horizon of $K$ knot points as:
+We write the discrete LQR problem for the deviation from the reference point $(\mathbf x_r,u_r)$ over a horizon of $K$ knot points as:
 
 $$
-\min_{\mathbf x_{1:K},\,u_{1:K-1}}\;
-\mathcal J=\sum_{k=1}^{K-1}\Big(\tfrac12\mathbf x_k^TQ\,\mathbf x_k+\tfrac12u_k^TR\,u_k\Big)+\tfrac12\mathbf x_K^TQ_K\mathbf x_K
-\qquad\text{s.t.}\quad \mathbf x_{k+1}=A\mathbf x_k+Bu_k,\quad Q\succeq0,\ R\succ0 .
+\min_{\Delta\mathbf x_{1:K},\,\Delta u_{1:K-1}}\;
+\mathcal J=\sum_{k=1}^{K-1}\Big(\tfrac12\Delta\mathbf x_k^TQ\,\Delta\mathbf x_k+\tfrac12\Delta u_k^TR\,\Delta u_k\Big)+\tfrac12\Delta\mathbf x_K^TQ_K\Delta\mathbf x_K
+\qquad\text{s.t.}\quad \Delta\mathbf x_{k+1}=A\Delta\mathbf x_k+B\Delta u_k,\quad Q\succeq0,\ R\succ0 .
 $$
 
 For the pendulum ($N=2$ states, $M=1$ input):
 
 $$
-Q=\begin{bmatrix}q_\varphi&0\\0&q_\omega\end{bmatrix}=\begin{bmatrix}\texttt{LQR\_Q\_ANGLE}&0\\0&\texttt{LQR\_Q\_SPEED}\end{bmatrix},
+Q=\begin{bmatrix}q_\theta&0\\0&q_\omega\end{bmatrix}=\begin{bmatrix}\texttt{LQR\_Q\_ANGLE}&0\\0&\texttt{LQR\_Q\_SPEED}\end{bmatrix},
 \qquad
 R=\frac{\texttt{LQR\_R\_SCALE}}{\tau_{\max}^2},\qquad \tau_{\max}=k\,U_{\max}.
 $$
@@ -96,7 +110,7 @@ K_k=\big(R+B^TP_{k+1}B\big)^{-1}B^TP_{k+1}A,\qquad
 P_k=Q+A^TP_{k+1}\big(A-BK_k\big)\;}
 $$
 
-and, for free, the feedback policy $u_k=-K_k\mathbf x_k$. For a time-invariant system the matrices $K_k$ and $P_k$ **converge to constant values** as the recursion runs away from the end of the horizon:
+and, for free, the feedback policy $\Delta u_k=-K_k\Delta\mathbf x_k$. For a time-invariant system the matrices $K_k$ and $P_k$ **converge to constant values** as the recursion runs away from the end of the horizon:
 
 ![The two Riccati gains of a finite-horizon LQR (double integrator, 100 steps). They are constant far from the end of the horizon and change only in the last steps.](images/slide_riccati_gains.png)\
 **The gains $K_k$ of the Riccati recursion are constant far from the end of the horizon (the recursion runs from right to left). That constant value is the infinite-horizon LQR gain.**
@@ -105,8 +119,10 @@ The infinite-horizon LQR uses that constant gain. We find it by doing the recurs
 
 $$
 \boxed{\;P=Q+A^TP\big(A-BK\big),\qquad K=\big(R+B^TPB\big)^{-1}B^TPA\;},
-\qquad
-\boxed{u_k=-K\mathbf x_k=-\big(K_\varphi e_k+K_\omega\omega_k\big)}.
+$$
+
+$$
+\boxed{\;\Delta u_k=-K\Delta\mathbf x_k=-\big(K_\theta\Delta\theta_k+K_\omega\omega_k\big),\qquad u_k=u_r+\Delta u_k=\Delta u_k\;}.
 $$
 
 Your `myLqrGain()` implements exactly this fixed-point iteration: start from $P=Q$ (that is, $Q_K=Q$), apply the update until $P$ stops changing, then compute $K$. With one input, $S=R+B^TPB$ is a scalar, and substituting $K$ into the update gives the equivalent form used in the sketch,
@@ -116,16 +132,16 @@ P\leftarrow Q+A^TPA-\frac{(A^TPB)(A^TPB)^T}{S},\qquad K=\frac{B^TPA}{S},\qquad S
 $$
 
 ![The Riccati recursion of the pendulum (upright, Q = diag(10, 0.1), R_SCALE = 1): both gains converge to the infinite-horizon value; the convergence test of the sketch stops after 68 iterations.](images/lqr_riccati_iterations.png)\
-**The same recursion for the pendulum at the top (for $Q=\mathrm{diag}(10,0.1)$, `LQR_R_SCALE` = 1): $K_\varphi$ and $K_\omega$ converge to the DARE gain $K=[0.134,\ 0.0127]$; the convergence test of the sketch stops after 68 iterations.**
+**The same recursion for the pendulum at the top (for $Q=\mathrm{diag}(10,0.1)$, `LQR_R_SCALE` = 1): $K_\theta$ and $K_\omega$ converge to the DARE gain $K=[0.134,\ 0.0127]$; the convergence test of the sketch stops after 68 iterations.**
 
 **When does the solution exist?** We choose $Q$ and $R$, not $A$ and $B$. The condition to check is controllability: the controllability matrix $\mathcal C=\begin{bmatrix}B&AB&\cdots&A^{N-1}B\end{bmatrix}$ must have rank $N$. For the pendulum $\mathcal C=[B\ \ AB]$ is $2\times2$ and has rank 2 (the torque accelerates the pendulum, and the speed moves the angle), at both equilibria.
 
 ### 1.5 Closed-loop poles and stability
 
-With $u_k=-K\mathbf x_k$ the closed loop is
+With $\Delta u_k=-K\Delta\mathbf x_k$ the closed loop is
 
 $$
-\mathbf x_{k+1}=(A-BK)\,\mathbf x_k ,
+\Delta\mathbf x_{k+1}=(A-BK)\,\Delta\mathbf x_k ,
 $$
 
 and it is **stable when both eigenvalues $z$ of $A-BK$ are inside the unit circle**, $|z|<1$ (the discrete-time version of $\mathrm{Re}\,s<0$; $z=e^{sT_s}$, $s=\ln z/T_s$). For a $2\times2$ matrix $M=A-BK$ the eigenvalues solve $z^2-\mathrm{tr}(M)\,z+\det(M)=0$; this is the check your `updateLqr()` prints at start-up.
@@ -141,13 +157,13 @@ For a controllable system with $Q\succeq0$ (that penalizes the unstable mode) an
        width="410">
 </p>
 
-**Example open loop and closed loop eigenvalues for the naturally unstable upright position. Left: the open loop has a pole at $z\approx1.11$ outside the unit circle (×); every LQR gain, for `LQR_R_SCALE` from $10^{-2}$ (aggressive: poles move towards the origin) to $10^{2}$ (gentle: poles stay near the unit circle), puts both poles inside. Right: the same gain scaled, $u=-\kappa K\mathbf x$ — only $\kappa=1$ is the LQR. With $\kappa<0.40$ a pole leaves the unit circle (red): the gain on the angle, $\kappa K_\varphi$, no longer exceeds the gravity torque $G$ (the condition $k_p>G$ of Lab 2).**
+**Example open loop and closed loop eigenvalues for the naturally unstable upright position. Left: the open loop has a pole at $z\approx1.11$ outside the unit circle (×); every LQR gain, for `LQR_R_SCALE` from $10^{-2}$ (aggressive: poles move towards the origin) to $10^{2}$ (gentle: poles stay near the unit circle), puts both poles inside. Right: the same gain scaled, $\Delta u=-\kappa K\Delta\mathbf x$ — only $\kappa=1$ is the LQR. With $\kappa<0.40$ a pole leaves the unit circle (red): the gain on the angle, $\kappa K_\theta$, no longer exceeds the gravity torque $G$ (the condition $k_p>G$ of Lab 2).**
 
 At the hanging equilibrium the open loop is already stable (a lightly damped complex pair close to the unit circle); the LQR moves the pair inside, adding damping.
 
 ### 1.6 What the weights do
 
-Only the ratios between $q_\varphi$, $q_\omega$ and $R$ matter. A larger $q_\varphi$ makes the angle error more expensive: larger $K_\varphi$, faster return, more torque. A larger $R$ makes the torque more expensive: smaller gains, slower and gentler. $q_\omega$ penalizes the speed and adds damping.
+Only the ratios between $q_\theta$, $q_\omega$ and $R$ matter. A larger $q_\theta$ makes the angle deviation more expensive: larger $K_\theta$, faster return, more torque. A larger $R$ makes the torque more expensive: smaller gains, slower and gentler. $q_\omega$ penalizes the speed and adds damping.
 
 ![Q_ANGLE sweep: larger Q_ANGLE gives a faster return of the angle and a larger torque peak.](images/lqr_q_angle_sweep.png)\
 **Released at rest 0.1 rad from the top, LQR only (example simulation): `LQR_Q_ANGLE` = 1, 10, 100 with `LQR_Q_SPEED` = 0.1, `LQR_R_SCALE` = 1. A larger angle weight returns the angle faster, with a larger speed and a larger torque, here already up to the torque limit.**
@@ -175,7 +191,7 @@ flowchart TB
         direction LR
         A["Nonlinear pendulum equations<br/><br/>$$\quad J\\ddot{\\theta}=\\tau-b\\dot{\\theta}-G\\sin(\\theta)$$"]
         B["Continuous-time model<br/><br/>$$\quad \\dot{x}=A_c x+B_c u$$"]
-        C["Discrete-time model<br/><br/>$$\quad x_{k+1}=A_d x_k+B_d u_k$$"]
+        C["Discrete-time deviation model<br/><br/>$$\quad \\Delta x_{k+1}=A_d \\Delta x_k+B_d \\Delta u_k$$"]
 
         A -->|"Jacobian linearization"| B
         B -->|"Exact ZOH discretization"| C
@@ -183,8 +199,8 @@ flowchart TB
 
     subgraph BOTTOM[" "]
         direction LR
-        D["LQR gain<br/><br/>$$\quad K=\\begin{bmatrix}K_{\\varphi},\quad K_{\\omega}\\end{bmatrix}$$"]
-        E["Motor torque<br/><br/>$$\quad \\tau_k=-K_{\\varphi}e_k-K_{\\omega}\\omega_k$$"]
+        D["LQR gain<br/><br/>$$\quad K=\\begin{bmatrix}K_{\\theta},\quad K_{\\omega}\\end{bmatrix}$$"]
+        E["Motor torque<br/><br/>$$\quad u_k=\\Delta u_k=-K_{\\theta}\\Delta\\theta_k-K_{\\omega}\\omega_k$$"]
 
         D -->|"Feedback every 10 ms"| E
     end
@@ -200,7 +216,7 @@ The Lab 2 library deliberately left the linearization and discretization functio
 
 | File | Function | What it must do | Used for |
 |---|---|---|---|
-| `PendulumModel.cpp` | `linearizeUpright(A, B)` | fill $A_c$, $B_c$ at $\theta=\pi$, state $[\varphi,\omega]$ | upright LQR |
+| `PendulumModel.cpp` | `linearizeUpright(A, B)` | fill $A_c$, $B_c$ at $\theta=\pi$, deviation state $[\Delta\theta,\omega]$ | upright LQR |
 | `PendulumModel.cpp` | `linearizeAt(theta, A, B)` | fill $A_c$, $B_c$ at any angle; check $\theta=0$ and $\theta=\pi$ | both equilibria |
 | `PendulumModel.cpp` | `discretizeAt(theta, Ts, Ad, Bd)` | the zero-order-hold series of 1.2, with `pendulum_mat_mul()` | `updateLqr()` |
 | `PendulumModel.cpp` | `discretizeUpright(Ts, Ad, Bd)` | `discretizeAt(PENDULUM_LAR_PI, …)` | `updateLqr()` |
@@ -222,7 +238,7 @@ Open `sketches/pendulum_lqr_control/pendulum_lqr_control.ino`.
 | 3.2a | the global declarations | the objects `foc` (`FOC_lar`) and `rig` (`Pendulum_lar`), the helper `swing` (`SwingUp`), and the variables `max_torque`, `K[2]`, `equilibrium`, `lqr_iterations` (the sketch compiles only once they exist) |
 | 3.2b | `updateLqr()` | the discrete model of the selected equilibrium (`rig.discretizeUpright()` / `rig.discretizeAt(0, …)`), the call of `myLqrGain()`, and the closed-loop eigenvalue check of 1.5 (the prints are given) |
 | 3.2c | `setup()` | start the motor (stored alignment, calibration), the pendulum rig and its model, `max_torque`, the Coulomb compensation and capture angles, the swing-up helper, and the LQR (`updateLqr()`, stop if it fails) |
-| 3.2d | `loop()` | the control loop: `foc.update()`, `rig.update()`, the reset at the start, the wrapped error $e$, the swing-up / hand-lift branch, and the LQR law $u=-(K_\varphi e+K_\omega\omega)$ clipped to $\pm\tau_{\max}$ |
+| 3.2d | `loop()` | the control loop: `foc.update()`, `rig.update()`, the reset at the start, the wrapped deviation $\Delta\theta$, the swing-up / hand-lift branch, and the LQR law $\Delta u=-(K_\theta\Delta\theta+K_\omega\omega)$ clipped to $\pm\tau_{\max}$ |
 
 **Serial commands.** `s` starts a run (the pendulum must hang at rest: that is $\theta=0$) and `x` stops it (0 V). `1` / `2` select the hanging / upright equilibrium and recompute $K$ (`EQUILIBRIUM` only sets the value at power-up). `u` switches the swing-up helper on and off (`USE_SWING_UP` sets it at power-up). `p` pauses the CSV log, `h` prints the list.
 
@@ -233,7 +249,7 @@ Open `sketches/pendulum_lqr_control/pendulum_lqr_control.ino`.
 ### 3.1 Tasks 3.1 – 3.2d
 
 1. **Task 3.1:** the library TODOs of 3.1. Compile any sketch that includes `Pendulum_lar.h` to check them.
-2. **Task 3.2:** `myLqrGain()`. In each iteration, with $Q=\mathrm{diag}(q_\varphi,q_\omega)$:
+2. **Task 3.2:** `myLqrGain()`. In each iteration, with $Q=\mathrm{diag}(q_\theta,q_\omega)$:
    1. $T=PB$ (2-vector), $S=R+B^TT$ (scalar), $L=A^TT=A^TPB$ (2-vector);
    2. $P_{\mathrm{new}}=Q+A^TPA-LL^T/S$;
    3. the largest element-wise change $\max|P_{\mathrm{new}}-P|$; then $P\leftarrow P_{\mathrm{new}}$;
@@ -264,7 +280,7 @@ Select `2` with `USE_SWING_UP 0` (or press `u` until the sketch prints *LQR only
 
 Repeat with `LQR_Q_ANGLE = 100`, then with `LQR_R_SCALE = 10` (the other weights unchanged), and compare with the figures of 1.6: speed of the return, peak torque, time at the torque limit, and the noise in the torque. Check the printed $K$ and $\max|z|$ each time.
 
-***Optional:** save the logs as `lqr_upright.csv`, `lqr_upright_q100.csv`, `lqr_upright_r10.csv`, and record the RMS of $\varphi$ during the last 10 s.*
+***Optional:** save the logs as `lqr_upright.csv`, `lqr_upright_q100.csv`, `lqr_upright_r10.csv`, and record the RMS of the angle deviation $\Delta\theta$ during the last 10 s.*
 
 ### 3.4 Run C — upright with the swing-up
 

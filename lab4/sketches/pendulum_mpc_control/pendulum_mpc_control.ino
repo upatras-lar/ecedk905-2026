@@ -20,14 +20,16 @@
 //                      USE_SWING_UP 0: the motor stays at zero torque until YOU bring the pendulum by hand
 //                      close to the top (pendulum.updateMode() == BALANCE), as in Lab 3.
 //
-// MPC: on the model linearized at the chosen equilibrium, state x = [e, omega], e = theta - theta_eq:
-//                       x[k+1] = Ad*x[k] + Bd*u[k]          (zero-order hold, Ts = control period)
-//      At every control period, from the measured state x[0], over N = MPC_HORIZON steps:
-//                       min  sum_{k=1..N-1} x[k]'Q x[k] + x[N]'P x[N] + sum_{k=0..N-1} R u[k]^2
-//                       s.t. |u[k]| <= umax
-//      with P the DARE solution of Lab 3 as the terminal cost; only u[0] is applied. Eliminating the states
-//      (condensing), with U = [u[0] ... u[N-1]]:
-//                       min  U'HU + 2 g'U,      g = F*x[0],      |U| <= umax
+// MPC: on the model linearized at the chosen equilibrium, state x = [theta, omega] and reference
+//      x_r = [theta_eq, 0], u_r = 0. The deviation state and input are
+//                       dx = [dtheta, omega],  dtheta = wrap(theta - theta_eq),  du = u - u_r = u
+//                       dx[k+1] = Ad*dx[k] + Bd*du[k]          (zero-order hold, Ts = control period)
+//      At every control period, from the measured deviation dx[0], over N = MPC_HORIZON steps:
+//                       min  sum_{k=1..N-1} dx[k]'Q dx[k] + dx[N]'P dx[N] + sum_{k=0..N-1} R du[k]^2
+//                       s.t. |du[k]| <= umax
+//      with P the DARE solution of Lab 3 as the terminal cost; only du[0] is applied. Eliminating the states
+//      (condensing), with U = [du[0] ... du[N-1]]:
+//                       min  U'HU + 2 g'U,      g = F*dx[0],      |U| <= umax
 //      YOU build H and F (Task 4.1) and solve this QP with a few sweeps of projected Gauss-Seidel, warm-started
 //      with the plan of the previous control period (Task 4.2).
 //
@@ -88,7 +90,7 @@
 #define SWING_KICK_SPEED 0.3f    // below this |omega| (rad/s) the last direction is kept
 
 // Cost of the MPC (stage cost) and of the LQR (Lab 3):  R = R_SCALE / max_torque^2
-#define Q_ANGLE 10.0f // weight of e^2
+#define Q_ANGLE 10.0f // weight of dtheta^2
 #define Q_SPEED 0.1f  // weight of omega^2
 #define R_SCALE 1.0f  // larger = gentler torque
 
@@ -169,9 +171,9 @@ struct DiscreteLqr
         return false;
     }
 
-    float torque(float e, float omega) const
+    float torque(float dtheta, float omega) const
     {
-        return -(K[0] * e + K[1] * omega);
+        return -(K[0] * dtheta + K[1] * omega);
     }
 };
 
@@ -179,15 +181,15 @@ struct DiscreteLqr
 
 struct MyMpc
 {
-    int N;                         // horizon (number of inputs u[0] .. u[N-1])
+    int N;                         // horizon (number of deviation inputs u[0] .. u[N-1])
     int sweeps;                    // projected Gauss-Seidel sweeps per solve()
-    float umax;                    // torque limit |u| <= umax (N*m)
+    float umax;                    // deviation-input limit |u| <= umax (N*m); u_r = 0
     float H[MPC_MAX_N][MPC_MAX_N]; // Hessian of the condensed QP (symmetric, positive definite)
-    float F[MPC_MAX_N][2];         // gradient matrix: g = F * [e, omega]
-    float u[MPC_MAX_N];            // the plan (warm start of the next solve())
+    float F[MPC_MAX_N][2];         // gradient matrix: g = F * [dtheta, omega]
+    float u[MPC_MAX_N];            // the deviation-input plan (warm start of the next solve())
 
     // Builds H and F for the discrete model (Ad, Bd), the weights Q = diag(q_angle, q_speed) and r, and the
-    // terminal cost P. The predicted states are x[k] = Ad^k x[0] + sum_{j<k} Ad^(k-1-j) Bd u[j], so with
+    // terminal cost P. The predicted deviations are dx[k] = Ad^k dx[0] + sum_{j<k} Ad^(k-1-j) Bd du[j], so with
     // m[i] = Ad^i * Bd:
     //   H[i][j] = r*delta_ij + sum_{k=max(i,j)+1..N} m[k-1-i]' Qk m[k-1-j]       Qk = Q (k < N), P (k = N)
     //   F[j]    = sum_{k=j+1..N} (Ad^k)' Qk m[k-1-j]
@@ -231,8 +233,8 @@ struct MyMpc
         }
 
         // TODO (Task 4.1): the condensed QP (handout, section 1.4), from m, Ap, Q, P and r. The indices i, j = 0..N-1
-        // are the inputs u[i], u[j]; k = 1..N are the predicted states x[k], weighted by Qk = Q for k < N and by the
-        // terminal cost Qk = P for k = N.
+        // are the deviation inputs u[i], u[j]; k = 1..N are the predicted deviations dx[k], weighted by Qk = Q for
+        // k < N and by the terminal cost Qk = P for k = N.
         //   1. The Hessian, for i = 0..N-1 and j = i..N-1 (the upper triangle; then max(i, j) + 1 = j + 1):
         //        H[i][j] = (r if i == j, else 0) + sum over k = j+1..N of  m[k-1-i]' * Qk * m[k-1-j]
         //      m[a]' * Qk * m[b] is a number: first the 2-vector v = Qk * m[b], then the dot product of m[a] and v.
@@ -261,21 +263,21 @@ struct MyMpc
         }
     }
 
-    // Solves  min U'HU + 2 g'U,  |U| <= umax  for the measured state and returns u[0] (the torque to apply now).
-    float solve(float e, float omega)
+    // Solves  min U'HU + 2 g'U,  |U| <= umax  for the measured deviation and returns u[0] (the torque to apply now).
+    float solve(float dtheta, float omega)
     {
         // TODO (Task 4.2): the projected Gauss-Seidel solver (handout, section 1.5). Use the members N, sweeps, umax,
-        // H, F and u (the plan of the previous call: the warm start).
+        // H, F and u (the deviation-input plan of the previous call: the warm start).
         //   1. Warm start: shift the previous plan by one step, u[i] = u[i+1] for i = 0..N-2 (u[N-1] stays).
-        //   2. The gradient for the measured state: g[i] = F[i][0]*e + F[i][1]*omega, for i = 0..N-1
+        //   2. The gradient for the measured deviation: g[i] = F[i][0]*dtheta + F[i][1]*omega, for i = 0..N-1
         //      (in a local array float g[MPC_MAX_N]).
         //   3. Repeat `sweeps` times: for i = 0..N-1, in this order,
         //        r = g[i] + sum over j = 0..N-1 of H[i][j]*u[j]
         //        u[i] = pendulum_clamp(u[i] - r / H[i][i], -umax, umax)
         //      Each update is the exact minimum along u[i], inside the limits. The next updates use the new u[i]
         //      at once (Gauss-Seidel).
-        //   4. Return u[0].
-        (void)e;
+        //   4. Return u[0] (the torque, because u_r = 0).
+        (void)dtheta;
         (void)omega;
         return 0.0f; // <- replace
     }
@@ -331,7 +333,7 @@ bool run_active = false;          // to print max_solve_us once, when the run en
 // Prints the inputs and the mean time of one solve().
 void compareSolvers(void)
 {
-    const float e = 0.05f;
+    const float dtheta = 0.05f;
     const float omega = 0.2f;
     float u_my = 0.0f;
     float u_ref = 0.0f;
@@ -340,7 +342,7 @@ void compareSolvers(void)
     for (int i = 0; i < 10; i++)
     {
         my_mpc.reset();
-        u_my = my_mpc.solve(e, omega);
+        u_my = my_mpc.solve(dtheta, omega);
     }
     unsigned long t_my = (micros() - t0) / 10;
 
@@ -348,14 +350,14 @@ void compareSolvers(void)
     for (int i = 0; i < 10; i++)
     {
         ref_mpc.reset();
-        u_ref = ref_mpc.solve(e, omega);
+        u_ref = ref_mpc.solve(dtheta, omega);
     }
     unsigned long t_ref = (micros() - t0) / 10;
 
     my_mpc.reset();
     ref_mpc.reset();
 
-    Serial.println(F("#test state e = 0.05 rad, omega = 0.2 rad/s, cold start (inputs in mN*m, time of one solve)"));
+    Serial.println(F("#test state dtheta = 0.05 rad, omega = 0.2 rad/s, cold start (inputs in mN*m, time of one solve)"));
     Serial.print(F("#  your MPC, "));
     Serial.print(MPC_SWEEPS);
     Serial.print(F(" sweeps : u = "));
@@ -369,7 +371,7 @@ void compareSolvers(void)
     Serial.print(t_ref);
     Serial.println(F(" us)"));
     Serial.print(F("#  LQR (no horizon, no limit): u = "));
-    Serial.println(lqr.torque(e, omega) * 1000.0f, 3);
+    Serial.println(lqr.torque(dtheta, omega) * 1000.0f, 3);
 }
 
 // Rebuilds the LQR and the two MPCs for the selected equilibrium and prints the check
@@ -562,11 +564,11 @@ void loop()
         return;
     }
 
-    // the angle error to the equilibrium
-    float e;
+    // the deviation dtheta to the equilibrium
+    float dtheta;
     if (equilibrium == 1)
     {
-        e = pendulum_wrap_angle(pendulum.theta);
+        dtheta = pendulum_wrap_angle(pendulum.theta);
     }
     else
     {
@@ -579,7 +581,7 @@ void loop()
             pendulum.log(0);
             return;
         }
-        e = pendulum_wrap_angle(pendulum.theta - PENDULUM_LAR_PI);
+        dtheta = pendulum_wrap_angle(pendulum.theta - PENDULUM_LAR_PI);
     }
 
     // balance: the selected controller, its computation timed
@@ -587,15 +589,15 @@ void loop()
     float tau;
     if (BALANCE_CONTROLLER == 1)
     {
-        tau = my_mpc.solve(e, pendulum.omega);
+        tau = my_mpc.solve(dtheta, pendulum.omega);
     }
     else if (BALANCE_CONTROLLER == 2)
     {
-        tau = ref_mpc.solve(e, pendulum.omega);
+        tau = ref_mpc.solve(dtheta, pendulum.omega);
     }
     else
     {
-        tau = lqr.torque(e, pendulum.omega);
+        tau = lqr.torque(dtheta, pendulum.omega);
     }
     unsigned long elapsed = micros() - t0;
     if (elapsed > max_solve_us)

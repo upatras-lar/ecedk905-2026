@@ -74,13 +74,15 @@ public:
     // sign(omega) makes the step inaccurate when omega changes sign within dt: use a small dt there.
     void step(float &theta, float &omega, float torque, float dt) const;
 
-    // Linearization at the top, state x = [phi, dphi] with phi = theta - pi:
-    //   phi'' = (G/J)*phi - (b/J)*dphi + tau/J          (no Coulomb term: compensate it, see above)
+    // Linearization at the top for the deviation state dx = [dtheta, omega], dtheta = wrap(theta - pi),
+    // around x_r = [pi, 0], u_r = 0, du = tau:
+    //   dtheta'' = (G/J)*dtheta - (b/J)*omega + du/J     (no Coulomb term: compensate it, see above)
     void linearizeUpright(float A[2][2], float B[2]) const;
     void discretizeUpright(float Ts, float Ad[2][2], float Bd[2]) const; // zero-order hold
 
-    // Linearization at any angle theta (the velocity does not matter), state x = [dtheta, domega]:
-    //   dtheta'' = -(G/J)*cos(theta)*dtheta - (b/J)*domega + dtau/J
+    // Linearization at any reference angle theta (the reference velocity is zero), for the deviation state
+    // dx = [dtheta, omega], dtheta = wrap(theta - theta_ref), x_r = [theta_ref, 0], u_r = 0, du = tau:
+    //   dtheta'' = -(G/J)*cos(theta_ref)*dtheta - (b/J)*omega + du/J
     // At theta = pi this is linearizeUpright().
     void linearizeAt(float theta, float A[2][2], float B[2]) const;
     void discretizeAt(float theta, float Ts, float Ad[2][2], float Bd[2]) const; // zero-order hold

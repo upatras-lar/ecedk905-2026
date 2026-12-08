@@ -178,12 +178,13 @@ void PendulumModel::step(float &theta, float &omega, float torque, float dt) con
 
 void PendulumModel::linearizeUpright(float A[2][2], float B[2]) const
 {
-    // TODO (Lab 3; not needed in Lab 2): the continuous-time linear model at the top, x' = A x + B tau, with
-    // the state x = [phi, phi'] and phi = theta - pi.
-    //   Near the top sin(theta) = sin(pi + phi) ~ -phi, so the model becomes
-    //       J * phi'' = tau - b * phi' + G * phi          (no Coulomb term: it is compensated, see the header)
-    //   Row 0 of A, B: phi' = phi'         -> A[0][0], A[0][1], B[0]
-    //   Row 1 of A, B: phi'' = ... / J     -> A[1][0] (coefficient of phi), A[1][1] (of phi'), B[1] (of tau)
+    // TODO (Lab 3; not needed in Lab 2): the continuous-time linear model at the top for the deviation state
+    // dx = [dtheta, omega], dtheta = wrap(theta - pi), around x_r = [pi, 0], u_r = 0, du = tau:
+    //   dx' = A dx + B du.
+    //   Near the top sin(theta) = sin(pi + dtheta) ~ -dtheta, so the model becomes
+    //       J * dtheta'' = du - b * omega + G * dtheta    (no Coulomb term: it is compensated, see the header)
+    //   Row 0 of A, B: dtheta' = omega         -> A[0][0], A[0][1], B[0]
+    //   Row 1 of A, B: dtheta'' = ... / J      -> A[1][0] (coefficient of dtheta), A[1][1] (of omega), B[1] (of du)
     A[0][0] = 0.0f; // <- replace the eight values
     A[0][1] = 0.0f;
     A[1][0] = 0.0f;
@@ -194,13 +195,15 @@ void PendulumModel::linearizeUpright(float A[2][2], float B[2]) const
 
 void PendulumModel::linearizeAt(float theta, float A[2][2], float B[2]) const
 {
-    // TODO (Lab 3; not needed in Lab 2): the continuous-time linear model at ANY angle theta (the velocity does
-    // not matter), state x = [dtheta, domega], the small deviations from (theta, omega), x' = A x + B dtau.
+    // TODO (Lab 3; not needed in Lab 2): the continuous-time linear model at ANY reference angle theta_ref
+    // (the reference velocity does not matter), for the deviation state dx = [dtheta, omega],
+    // dtheta = wrap(theta - theta_ref), around x_r = [theta_ref, 0], u_r = 0, du = tau:
+    //   dx' = A dx + B du.
     //   Differentiate the model equation: the derivative of G*sin(theta) with respect to theta is
-    //   G*cos(theta) (cosf()), of b*omega with respect to omega is b. So
-    //       J * dtheta'' = dtau - b * domega - G * cos(theta) * dtheta
-    //   Fill A and B as in linearizeUpright(). Check: at theta = pi (cos = -1) it must give the same A and B
-    //   as linearizeUpright(); at theta = 0 (hanging) A[1][0] = -G/J (gravity pulls back).
+    //   G*cos(theta_ref) (cosf()), of b*omega with respect to omega is b. So
+    //       J * dtheta'' = du - b * omega - G * cos(theta_ref) * dtheta
+    //   Fill A and B as in linearizeUpright(). Check: at theta_ref = pi (cos = -1) it must give the same A and B
+    //   as linearizeUpright(); at theta_ref = 0 (hanging) A[1][0] = -G/J (gravity pulls back).
     (void)theta;
     A[0][0] = 0.0f; // <- replace the eight values
     A[0][1] = 0.0f;
@@ -213,7 +216,8 @@ void PendulumModel::linearizeAt(float theta, float A[2][2], float B[2]) const
 void PendulumModel::discretizeAt(float theta, float Ts, float Ad[2][2], float Bd[2]) const
 {
     // TODO (Lab 3; not needed in Lab 2): the discrete-time model of linearizeAt(theta) for the control period
-    // Ts, with the torque held constant over each period (zero-order hold): x[k+1] = Ad x[k] + Bd tau[k].
+    // Ts, with the torque held constant over each period (zero-order hold):
+    // dx[k+1] = Ad dx[k] + Bd du[k].
     //   Ad = exp(A*Ts) and Bd = (integral from 0 to Ts of exp(A*s) ds) * B. Compute both with the series
     //       Ad = I + (A Ts) + (A Ts)^2/2! + (A Ts)^3/3! + ...
     //       Bd = Ts * [ I + (A Ts)/2! + (A Ts)^2/3! + ... ] * B
@@ -235,7 +239,8 @@ void PendulumModel::discretizeAt(float theta, float Ts, float Ad[2][2], float Bd
 
 void PendulumModel::discretizeUpright(float Ts, float Ad[2][2], float Bd[2]) const
 {
-    // TODO (Lab 3; not needed in Lab 2): the discrete-time model at the top, state [phi, phi'].
+    // TODO (Lab 3; not needed in Lab 2): the discrete-time model at the top for the deviation state
+    // dx = [dtheta, omega], dtheta = wrap(theta - pi).
     //   It is the model of discretizeAt() at theta = pi (PENDULUM_LAR_PI): one line.
     (void)Ts;
     Ad[0][0] = 0.0f; // <- replace

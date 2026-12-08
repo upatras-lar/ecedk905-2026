@@ -274,13 +274,13 @@ void Pendulum_lar::stop(void)
 Pendulum_lar::Mode Pendulum_lar::updateMode(void)
 {
     // TODO (Lab 2, Part 2): the swing-up <-> balance switching, with hysteresis, from theta and omega.
-    //   1. The distance from the top, error = |theta - pi|. theta is continuous: after a full turn the top is at
-    //      3*pi, -pi, ..., so wrap theta - PENDULUM_LAR_PI to [-pi, pi) with pendulum_wrap_angle() before
-    //      taking the absolute value (fabsf()).
+    //   1. The absolute deviation from the top, |dtheta| = |theta - pi|. theta is continuous: after a full turn
+    //      the top is at 3*pi, -pi, ..., so wrap theta - PENDULUM_LAR_PI to [-pi, pi) with pendulum_wrap_angle()
+    //      before taking the absolute value (fabsf()).
     //   2. In SWING_UP (_mode == SWING_UP): switch _mode to BALANCE when the pendulum is close to the top,
-    //      error < _capture_angle, AND slow enough to be caught, |omega| < PENDULUM_CAPTURE_SPEED (8 rad/s).
+    //      |dtheta| < _capture_angle, AND slow enough to be caught, |omega| < PENDULUM_CAPTURE_SPEED (8 rad/s).
     //   3. In BALANCE: switch _mode back to SWING_UP only when the pendulum is far from the top,
-    //      error > _release_angle (it fell). Since _release_angle > _capture_angle, between the two angles the
+    //      |dtheta| > _release_angle (it fell). Since _release_angle > _capture_angle, between the two angles the
     //      mode does not change (hysteresis): it does not chatter at the edge of the capture region.
     //   4. Return _mode.
     //   _capture_angle and _release_angle are set by setCaptureAngles(); the start command resets _mode to SWING_UP.
